@@ -72,6 +72,26 @@ class TestClientCache(IntegrationTestCase):
 		self.assertEqual(frappe.client_cache.statistics.misses, 1)
 		self.assertEqual(frappe.client_cache.statistics.hit_ratio, 0.5)
 
+	def test_late_read_does_not_replace_a_refetched_value(self):
+		cache = frappe.client_cache
+		read = cache.redis._get_value_with_size
+
+		def refetch_before_returning(*args, **kwargs):
+			result = read(*args, **kwargs)
+			if result[0] == "old":
+				cache.delete_value(TEST_KEY)
+				frappe.cache.set_value(TEST_KEY, "new")
+				self.assertEqual(cache.get_value(TEST_KEY), "new")
+			return result
+
+		with self.set_user("test@example.com"):
+			frappe.cache.set_value(TEST_KEY, "old")
+			with patch.object(cache.redis, "_get_value_with_size", refetch_before_returning):
+				self.assertEqual(cache.get_value(TEST_KEY), "old")
+
+			with self.assertRedisCallCounts(0):
+				self.assertEqual(cache.get_value(TEST_KEY), "new")
+
 	def test_delete_invalidates(self):
 		val = frappe.generate_hash()
 		frappe.client_cache.set_value(TEST_KEY, val)

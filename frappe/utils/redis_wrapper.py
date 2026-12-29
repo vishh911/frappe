@@ -477,7 +477,6 @@ CachedValue = namedtuple("CachedValue", ["value", "expiry", "size"])
 CacheStatistics = namedtuple(
 	"CacheStatistics", ["hits", "misses", "capacity", "used", "utilization", "hit_ratio", "healthy"]
 )
-_PLACEHOLDER_VALUE = CachedValue(value=None, expiry=-1, size=0)
 
 
 class ClientCache:
@@ -581,11 +580,11 @@ class ClientCache:
 
 		self.misses += 1
 
-		# Store a placeholder value to detect race between GET and parallel invalidation.
+		placeholder = CachedValue(value=None, expiry=-1, size=0)
 		# Pop first: an expired entry still counts towards _total_size.
 		with self.lock:
 			self._pop(local_key)
-			self.cache[local_key] = _PLACEHOLDER_VALUE
+			self.cache[local_key] = placeholder
 
 		val, size = self.redis._get_value_with_size(key, shared=True, use_local_cache=not self.healthy)
 
@@ -602,9 +601,7 @@ class ClientCache:
 
 		self.ensure_max_size()
 		with self.lock:
-			# Note: If our placeholder value is not present then it's possible that value we just
-			# got is invalidated, so we should not store it in local cache.
-			if local_key in self.cache:
+			if self.cache.get(local_key) is placeholder:
 				self._put(local_key, val, time.monotonic() + self.local_ttl, size)
 
 		return val
